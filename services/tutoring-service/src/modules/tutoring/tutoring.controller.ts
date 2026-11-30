@@ -155,6 +155,17 @@ export class TutoringController {
     return this.attendance.submitPendingReport(id, dto, user);
   }
 
+  // Reenviar el correo de una tutoría programada al docente y a los representantes (pedido 2026-11-30).
+  @Roles(...PSYCHOLOGY_ROLES)
+  @Post(':id/resend-notification')
+  @ApiOperation({
+    summary: 'Reenviar el correo de una tutoría programada al docente y a los representantes (Admin/DECE)',
+    description: 'Solo tutorías programadas; un reenvío cada 5 minutos por tutoría.',
+  })
+  resendNotification(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.sessions.resendScheduledNotification(id, user);
+  }
+
   // Tutoría programada que nunca se inició: el docente explica por qué (pedido 2026-11-24).
   @Roles(...TEACHER_ROLES)
   @Post(':id/not-held-reason')

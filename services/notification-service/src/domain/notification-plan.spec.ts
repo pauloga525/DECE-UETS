@@ -64,6 +64,18 @@ describe('planNotifications — matriz de destinatarios', () => {
     expect(plan.inApp).toHaveLength(0);
   });
 
+  it('reenvío pedido por el DECE: mismos destinatarios, asunto "Recordatorio" (pedido 2026-11-30)', () => {
+    const plan = planNotifications(event('tutoring.scheduled', snapshot(), { resent: true }), dece, ctx);
+    const to = plan.emails.map((e) => e.to.toLowerCase());
+    expect(to.sort()).toEqual(['carlos@uets.edu.ec', 'luis@ejemplo.test', 'rosa@ejemplo.test']);
+    expect(plan.emails.every((e) => e.subject.startsWith('Recordatorio: '))).toBe(true);
+    expect(plan.emails.every((e) => e.calendar?.method === 'REQUEST')).toBe(true);
+    expect(plan.emails[0].html).toContain('reenvío solicitado por el DECE');
+    // El envío original no lleva el prefijo.
+    const original = planNotifications(event('tutoring.scheduled', snapshot()), dece, ctx);
+    expect(original.emails.some((e) => e.subject.startsWith('Recordatorio'))).toBe(false);
+  });
+
   it('tutoría iniciada: DECE y representantes, sin invitación', () => {
     const plan = planNotifications(event('tutoring.started', snapshot()), dece, ctx);
     expect(plan.emails.filter((e) => e.audience === 'dece')).toHaveLength(2);

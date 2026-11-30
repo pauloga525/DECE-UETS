@@ -60,6 +60,8 @@ export interface TutoringEvent {
   payload: SessionSnapshot & {
     studentIds?: string[];
     notStarted?: boolean;
+    /** tutoring.scheduled reenviado a pedido del DECE (pedido 2026-11-30). */
+    resent?: boolean;
     autoAbsentStudentIds?: string[];
     previous?: { sessionId: string; date: string; startTime: string; endTime: string };
   };

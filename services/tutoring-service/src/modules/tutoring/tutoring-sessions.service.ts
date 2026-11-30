@@ -37,6 +37,9 @@ interface LockedSessionRow {
   location?: string | null;
 }
 
+/** Mínimo entre dos reenvíos del correo de una misma tutoría. */
+export const RESEND_COOLDOWN_MINUTES = 5;
+
 @Injectable()
 export class TutoringSessionsService {
   constructor(
@@ -372,6 +375,56 @@ export class TutoringSessionsService {
         newValue: { notHeldReason: updated.notHeldReason },
       });
       return updated;
+    });
+  }
+
+  /**
+   * Reenviar el correo de una tutoría programada (pedido 2026-11-30): el DECE vuelve a publicar
+   * el evento "tutoring.scheduled" marcado como reenvío; el notification-service lo envía de nuevo
+   * al docente y a los representantes (con la invitación de calendario). Para no saturar los
+   * buzones, se permite un reenvío cada RESEND_COOLDOWN_MINUTES por tutoría.
+   */
+  async resendScheduledNotification(sessionId: string, actor: AuthenticatedUser) {
+    return this.prisma.$transaction(async (tx) => {
+      const session = await tx.tutoringSession.findUnique({
+        where: { id: sessionId },
+        include: {
+          enrollments: {
+            where: { status: EnrollmentStatus.ENROLLED },
+            include: { student: { include: { guardians: { where: { notifications: true }, include: { guardian: true } } } } },
+          },
+        },
+      });
+      if (!session) throw new NotFoundException('Tutoría no encontrada');
+      if (session.status !== SessionStatus.SCHEDULED) {
+        throw new ConflictException('Solo se puede reenviar el correo de una tutoría programada.');
+      }
+      const since = new Date(Date.now() - RESEND_COOLDOWN_MINUTES * 60_000);
+      const recent = await tx.domainEvent.findFirst({
+        where: {
+          aggregateId: sessionId,
+          type: 'tutoring.scheduled',
+          createdAt: { gte: since },
+          payload: { path: ['resent'], equals: true },
+        },
+      });
+      if (recent) {
+        throw new ConflictException(
+          `El correo de esta tutoría ya se reenvió hace poco. Espera ${RESEND_COOLDOWN_MINUTES} minutos para volver a enviarlo.`,
+        );
+      }
+      await recordSessionEvent(tx, 'tutoring.scheduled', sessionId, { resent: true });
+      await this.audit.record(tx, {
+        userId: actor.userId,
+        action: 'RESEND_NOTIFICATION',
+        entityType: 'TutoringSession',
+        entityId: sessionId,
+        newValue: { event: 'tutoring.scheduled' },
+      });
+      const guardians = new Set(
+        session.enrollments.flatMap((e) => e.student.guardians.filter((g) => g.guardian.email).map((g) => g.guardian.email)),
+      );
+      return { resent: true, teacher: 1, guardians: guardians.size, students: session.enrollments.length };
     });
   }
 

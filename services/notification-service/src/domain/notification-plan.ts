@@ -149,16 +149,21 @@ export function planNotifications(event: TutoringEvent, dece: DeceMember[], ctx:
     }
   };
 
+  // Reenvío pedido por el DECE: mismo contenido, marcado como recordatorio.
+  const resent = event.type === 'tutoring.scheduled' && !!event.payload.resent;
+  const resentPrefix = resent ? 'Recordatorio: ' : '';
+  const resentNote = resent ? ' Este correo es un reenvío solicitado por el DECE.' : '';
+
   switch (event.type) {
     case 'tutoring.scheduled': {
       const students = activeStudents(s);
       push(
         'teacher',
         { email: s.teacher.email, name: s.teacher.name },
-        `Nueva tutoría: ${s.session.subject} · ${s.session.date} ${s.session.startTime}`,
+        `${resentPrefix}${resent ? 'Tutoría programada' : 'Nueva tutoría'}: ${s.session.subject} · ${s.session.date} ${s.session.startTime}`,
         {
           heading: 'Tienes una tutoría programada',
-          intro: 'Se programó una tutoría a tu cargo. Agrégala a tu Google Calendar desde este correo para recibir el recordatorio.',
+          intro: `Se programó una tutoría a tu cargo. Agrégala a tu Google Calendar desde este correo para recibir el recordatorio.${resentNote}`,
           details: sessionDetails(s, [['Estudiantes', `${students.length}`]]),
           list: { title: 'Estudiantes asignados', items: students.map((st) => st.name) },
           callToAction: { label: 'Ver en el sistema', url: link },
@@ -318,10 +323,10 @@ export function planNotifications(event: TutoringEvent, dece: DeceMember[], ctx:
       push(
         'guardian',
         g,
-        `Tutoría programada para ${names(g.students)}`,
+        `${resentPrefix}Tutoría programada para ${names(g.students)}`,
         {
           heading: 'Tutoría programada',
-          intro: `Se programó una tutoría académica para ${names(g.students)}. Puede agregarla a su Google Calendar desde este correo para recibir un recordatorio.`,
+          intro: `Se programó una tutoría académica para ${names(g.students)}. Puede agregarla a su Google Calendar desde este correo para recibir un recordatorio.${resentNote}`,
           details: sessionDetails(s),
         },
         invite('REQUEST', { email: g.email, name: g.name }),

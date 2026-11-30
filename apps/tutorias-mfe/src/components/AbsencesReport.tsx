@@ -42,6 +42,15 @@ interface Data {
   }[];
 }
 
+interface StudentGroup {
+  student: string;
+  identification: string;
+  course: string;
+  absences: number;
+  withNote: number;
+  subjects: { subject: string; teacher: string; rows: Row[] }[];
+}
+
 const normalize = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const fmtDate = (d: string) =>
   new Intl.DateTimeFormat('es-EC', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
@@ -85,14 +94,43 @@ export function AbsencesReport({ query }: { query: string }) {
     }
   }
 
-  const rows = useMemo(() => {
+  // Una sola tabla agrupada por estudiante (pedido 2026-11-25): cada materia+docente con las
+  // fechas y la observación de cada falta. La búsqueda filtra las faltas antes de agrupar.
+  const students = useMemo(() => {
     const words = normalize(search).split(/\s+/).filter(Boolean);
-    return (data?.rows ?? []).filter((r) => {
+    const map = new Map<string, StudentGroup>();
+    for (const r of data?.rows ?? []) {
       const hay = normalize(`${r.student} ${r.identification} ${r.subject} ${r.teacher}`);
-      return words.every((w) => hay.includes(w));
-    });
+      if (!words.every((w) => hay.includes(w))) continue;
+      const g = map.get(r.identification) ?? {
+        student: r.student,
+        identification: r.identification,
+        course: `${r.level} · ${r.parallel}`,
+        absences: 0,
+        withNote: 0,
+        subjects: [],
+      };
+      g.absences++;
+      if (r.note) g.withNote++;
+      let subj = g.subjects.find((x) => x.subject === r.subject && x.teacher === r.teacher);
+      if (!subj) {
+        subj = { subject: r.subject, teacher: r.teacher, rows: [] };
+        g.subjects.push(subj);
+      }
+      subj.rows.push(r);
+      map.set(r.identification, g);
+    }
+    return [...map.values()]
+      .map((g) => ({
+        ...g,
+        subjects: g.subjects
+          .map((x) => ({ ...x, rows: [...x.rows].sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime)) }))
+          .sort((a, b) => b.rows.length - a.rows.length || a.subject.localeCompare(b.subject, 'es')),
+      }))
+      .sort((a, b) => b.absences - a.absences || a.student.localeCompare(b.student, 'es'));
   }, [data, search]);
-  const pg = usePagination(rows, 25);
+  const shown = students.reduce((n, g) => n + g.absences, 0);
+  const pg = usePagination(students, 20);
 
   return (
     <div>
@@ -145,48 +183,61 @@ export function AbsencesReport({ query }: { query: string }) {
             <EmptyState title="No hay inasistencias con estos filtros." />
           ) : (
             <>
-              <h3 className="mb-2 text-sm font-medium">Detalle ({rows.length})</h3>
-              <Card className="mb-6">
+              <h3 className="mb-2 text-sm font-medium">
+                {students.length} estudiante(s) · {shown} inasistencia(s)
+              </h3>
+              <Card>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead className="bg-white font-mono text-[11px] uppercase tracking-wide text-ink-soft">
                       <tr className="border-b border-line">
-                        <th className="px-4 py-2 text-left">Fecha</th>
                         <th className="px-4 py-2 text-left">Estudiante</th>
-                        <th className="px-4 py-2 text-left">Materia</th>
-                        <th className="px-4 py-2 text-left">Docente</th>
-                        <th className="px-4 py-2 text-left">Observación del docente</th>
+                        <th className="px-4 py-2 text-left">Materia · docente · fechas y observación</th>
+                        <th className="px-4 py-2 text-center">Faltas</th>
+                        <th className="px-4 py-2 text-center">Con observación</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
-                      {pg.pageItems.map((r) => (
-                        <tr key={r.enrollmentId} className="hover:bg-paper">
-                          <td className="px-4 py-2">
-                            <Link href={`/sesiones/${r.sessionId}`} className="block">
-                              <span className="block text-xs capitalize text-ink-soft">{fmtDate(r.date)}</span>
-                              <span className="font-mono">
-                                {r.startTime}–{r.endTime}
-                              </span>
-                            </Link>
+                      {pg.pageItems.map((g) => (
+                        <tr key={g.identification} className="align-top">
+                          <td className="w-64 px-4 py-3">
+                            <span className="font-medium">{g.student}</span>
+                            <span className="block font-mono text-xs text-ink-soft">{g.identification}</span>
+                            <span className="block text-xs text-ink-soft">{g.course}</span>
                           </td>
-                          <td className="px-4 py-2">
-                            <span className="font-medium">{r.student}</span>
-                            <span className="block text-xs text-ink-soft">
-                              {r.level} · {r.parallel}
-                            </span>
+                          <td className="px-4 py-3">
+                            <ul className="flex flex-col gap-3">
+                              {g.subjects.map((x) => (
+                                <li key={`${x.subject}|${x.teacher}`}>
+                                  <span className="font-medium">{x.subject}</span>
+                                  {x.rows.length > 1 && (
+                                    <span className="ml-1 font-mono text-xs text-status-danger">×{x.rows.length}</span>
+                                  )}
+                                  <span className="block text-xs text-ink-soft">{x.teacher}</span>
+                                  <ul className="mt-1 flex flex-col gap-0.5 border-l-2 border-line pl-2 text-xs">
+                                    {x.rows.map((r) => (
+                                      <li key={r.enrollmentId}>
+                                        <Link href={`/sesiones/${r.sessionId}`} className="capitalize text-accent-ink hover:underline">
+                                          {fmtDate(r.date)} · {r.startTime}–{r.endTime}
+                                        </Link>
+                                        <span className="text-ink-soft"> — </span>
+                                        {r.justified && <span className="mr-1 font-medium text-accent-ink">Justificada.</span>}
+                                        {r.note ? (
+                                          <span className="whitespace-pre-line">{r.note}</span>
+                                        ) : (
+                                          <span className="italic text-ink-soft">
+                                            {r.automatic ? 'El docente no tomó lista' : 'Sin observación'}
+                                          </span>
+                                        )}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </li>
+                              ))}
+                            </ul>
                           </td>
-                          <td className="px-4 py-2">{r.subject}</td>
-                          <td className="px-4 py-2">{r.teacher}</td>
-                          <td className="max-w-xs px-4 py-2 text-xs">
-                            {r.justified && <span className="mr-1 font-medium text-accent-ink">Justificada.</span>}
-                            {r.note ? (
-                              <span className="whitespace-pre-line">{r.note}</span>
-                            ) : (
-                              <span className="italic text-ink-soft">
-                                {r.automatic ? 'El docente no tomó lista' : 'Sin observación'}
-                              </span>
-                            )}
-                          </td>
+                          <td className="px-4 py-3 text-center font-mono text-status-danger">{g.absences}</td>
+                          <td className="px-4 py-3 text-center font-mono">{g.withNote}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -194,52 +245,6 @@ export function AbsencesReport({ query }: { query: string }) {
                 </div>
               </Card>
               <Pagination {...pg} />
-
-              <h3 className="mb-2 mt-6 text-sm font-medium">Por estudiante</h3>
-              <Card>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-white font-mono text-[11px] uppercase tracking-wide text-ink-soft">
-                      <tr className="border-b border-line">
-                        <th className="px-4 py-2 text-left">Estudiante</th>
-                        <th className="px-4 py-2 text-left">Curso</th>
-                        <th className="px-4 py-2 text-left">Materia · docente</th>
-                        <th className="px-4 py-2 text-center">Inasistencias</th>
-                        <th className="px-4 py-2 text-center">Con observación</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
-                      {data.byStudent.slice(0, 50).map((s) => (
-                        <tr key={s.identification}>
-                          <td className="px-4 py-2">
-                            <span className="font-medium">{s.student}</span>
-                            <span className="block font-mono text-xs text-ink-soft">{s.identification}</span>
-                          </td>
-                          <td className="px-4 py-2">{s.course}</td>
-                          <td className="px-4 py-2">
-                            <ul className="flex flex-col gap-1">
-                              {s.subjects.map((x) => (
-                                <li key={`${x.subject}|${x.teacher}`}>
-                                  <span className="font-medium">{x.subject}</span>
-                                  {x.absences > 1 && <span className="ml-1 font-mono text-xs text-status-danger">×{x.absences}</span>}
-                                  <span className="block text-xs text-ink-soft">{x.teacher}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </td>
-                          <td className="px-4 py-2 text-center font-mono text-status-danger">{s.absences}</td>
-                          <td className="px-4 py-2 text-center font-mono">{s.withNote}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-              {data.byStudent.length > 50 && (
-                <p className="mt-2 text-xs text-ink-soft">
-                  Se muestran los 50 estudiantes con más inasistencias; el Excel y el PDF traen la lista completa.
-                </p>
-              )}
             </>
           )}
         </>

@@ -37,6 +37,7 @@ export default function TutoringDetailPage() {
   // Tutoría que nunca se inició: por qué no se dio (pedido 2026-11-24).
   const [notHeldOpen, setNotHeldOpen] = useState(false);
   const [notHeldText, setNotHeldText] = useState('');
+  const [resendInfo, setResendInfo] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [reason, setReason] = useState<EnrollmentReason>('ACADEMIC_REINFORCEMENT');
@@ -98,6 +99,18 @@ export default function TutoringDetailPage() {
     );
   }
 
+  // Reenviar el correo de la tutoría programada al docente y a los representantes (pedido 2026-11-30).
+  async function resendEmail() {
+    if (!window.confirm('¿Reenviar el correo de esta tutoría al docente y a los representantes de los estudiantes?')) return;
+    setResendInfo(null);
+    await runAction(async () => {
+      const r = await api.post<{ guardians: number }>(`/tutoring/sessions/${id}/resend-notification`);
+      setResendInfo(
+        `Correo reenviado al docente y a ${r.guardians} representante(s). Llegará en unos minutos.`,
+      );
+    });
+  }
+
   function saveNotHeldReason() {
     runAction(() => api.post(`/tutoring/sessions/${id}/not-held-reason`, { reason: notHeldText.trim() })).then(() =>
       setNotHeldOpen(false),
@@ -152,6 +165,9 @@ export default function TutoringDetailPage() {
         <div className="mb-4 rounded-md bg-status-danger-tint px-3 py-2 text-sm text-status-danger">
           {actionError}
         </div>
+      )}
+      {resendInfo && !actionError && (
+        <div className="mb-4 rounded-md bg-accent-tint px-3 py-2 text-sm text-accent-ink">{resendInfo}</div>
       )}
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -275,6 +291,11 @@ export default function TutoringDetailPage() {
               {canOperate && reportPending && (
                 <Button onClick={() => router.push(`/en-curso/${session.id}`)}>
                   Completar informe pendiente
+                </Button>
+              )}
+              {canManage && session.status === 'SCHEDULED' && activeEnrollments.length > 0 && (
+                <Button variant="secondary" disabled={busy} onClick={resendEmail}>
+                  Reenviar correo
                 </Button>
               )}
               {canCancel && (session.status === 'AVAILABLE' || session.status === 'SCHEDULED' || session.status === 'IN_PROGRESS') && (

@@ -200,45 +200,42 @@ export class AbsencesReportService {
       pdf.section('No hay inasistencias con estos filtros.');
       return pdf.end();
     }
-    pdf.section('Por estudiante');
-    pdf.table(
-      [
-        { title: 'Estudiante', w: 0.22 },
-        { title: 'Cédula', w: 0.09 },
-        { title: 'Curso', w: 0.2 },
-        { title: 'Materias (docente)', w: 0.31 },
-        { title: 'Faltas', w: 0.08, align: 'center' },
-        { title: 'Con observación', w: 0.1, align: 'center' },
-      ],
-      data.byStudent.map((s) => ({
-        cells: [s.student, s.identification, s.course, fmtSubjects(s.subjects), String(s.absences), String(s.withNote)],
-        colors: [undefined, SOFT, undefined, undefined, RED],
-      })),
+    // Una sola tabla agrupada por estudiante (pedido 2026-11-25): el estudiante aparece en la
+    // primera fila de su grupo; luego cada falta con materia, docente, fecha y observación.
+    pdf.section(`${data.students} estudiante(s) · ${data.total} inasistencia(s)`);
+    const order = new Map(data.byStudent.map((s, i) => [s.identification, i]));
+    const subjOrder = new Map(
+      data.byStudent.flatMap((s) => s.subjects.map((x, i) => [`${s.identification}|${x.subject}|${x.teacher}`, i] as const)),
     );
-    pdf.space(8);
-    pdf.section(`Detalle (${data.total})`);
+    const sorted = [...data.rows].sort(
+      (a, b) =>
+        order.get(a.identification)! - order.get(b.identification)! ||
+        subjOrder.get(`${a.identification}|${a.subject}|${a.teacher}`)! - subjOrder.get(`${b.identification}|${b.subject}|${b.teacher}`)! ||
+        (a.date + a.startTime).localeCompare(b.date + b.startTime),
+    );
+    const byId = new Map(data.byStudent.map((s) => [s.identification, s]));
     pdf.table(
       [
-        { title: 'Fecha', w: 0.08 },
-        { title: 'Hora', w: 0.08 },
-        { title: 'Estudiante', w: 0.18 },
-        { title: 'Curso', w: 0.14 },
-        { title: 'Materia', w: 0.14 },
-        { title: 'Docente', w: 0.14 },
-        { title: 'Observación del docente', w: 0.24 },
+        { title: 'Estudiante', w: 0.25 },
+        { title: 'Materia', w: 0.17 },
+        { title: 'Docente', w: 0.17 },
+        { title: 'Fecha · hora', w: 0.13 },
+        { title: 'Observación del docente', w: 0.28 },
       ],
-      data.rows.map((r) => ({
-        cells: [
-          r.date,
-          `${r.startTime}–${r.endTime}`,
-          r.student,
-          `${r.level} · ${r.parallel}`,
-          r.subject,
-          r.teacher,
-          (r.justified ? 'Justificada. ' : '') + (r.note ?? (r.automatic ? 'El docente no tomó lista' : 'Sin observación')),
-        ],
-        colors: [undefined, undefined, undefined, undefined, undefined, undefined, r.note ? INK : SOFT],
-      })),
+      sorted.map((r, i) => {
+        const first = i === 0 || sorted[i - 1].identification !== r.identification;
+        const s = byId.get(r.identification)!;
+        return {
+          cells: [
+            first ? `${r.student}\n${r.identification}\n${s.course}\n${s.absences} falta(s)` : ' ', // en blanco: mismo estudiante que la fila anterior
+            r.subject,
+            r.teacher,
+            `${r.date}\n${r.startTime}–${r.endTime}`,
+            (r.justified ? 'Justificada. ' : '') + (r.note ?? (r.automatic ? 'El docente no tomó lista' : 'Sin observación')),
+          ],
+          colors: [undefined, undefined, undefined, undefined, r.note ? INK : SOFT],
+        };
+      }),
     );
     return pdf.end();
   }
