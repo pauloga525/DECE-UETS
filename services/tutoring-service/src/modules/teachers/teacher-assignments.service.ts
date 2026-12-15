@@ -131,20 +131,18 @@ export class TeacherAssignmentsService {
   }
 
   /**
-   * Quitar una materia a un docente (Admin, pedido 2026-10-23). Solo si no tiene tutorías con
-   * historial (agendadas, dictadas, canceladas o con alumnos): esas se conservan y la asignación
-   * se desactiva en su lugar. Se borran sus horarios y los bloques libres.
+   * Quitar una materia a un docente (Admin, pedido 2026-10-23). Desde 2026-12-15 se borra igual
+   * aunque tenga historial: todas sus tutorías (agendadas, dictadas, canceladas), con sus
+   * inscripciones, asistencia, informes y lista de espera, además de horarios y bloques libres.
    */
   async remove(id: string) {
     const existing = await this.prisma.teacherAssignment.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Asignación no encontrada');
-    const used = await this.countHistory(id);
-    if (used > 0) {
-      throw new ConflictException(
-        `Esta materia ya tiene ${used} tutoría(s) registrada(s) y no se puede eliminar sin perder el historial. Desactívala en su lugar.`,
-      );
-    }
+    const sessionsWhere = { tutoringSession: { teacherAssignmentId: id } };
     return this.prisma.$transaction(async (tx) => {
+      // Inscripciones e informes tienen onDelete: Restrict; asistencia y lista de espera caen en cascada.
+      await tx.tutoringReport.deleteMany({ where: sessionsWhere });
+      await tx.tutoringEnrollment.deleteMany({ where: sessionsWhere });
       await tx.tutoringSession.deleteMany({ where: { teacherAssignmentId: id } });
       await tx.teacherAvailabilityRule.deleteMany({ where: { teacherAssignmentId: id } });
       await tx.teacherAssignment.delete({ where: { id } });

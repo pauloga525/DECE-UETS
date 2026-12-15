@@ -147,7 +147,7 @@ export default function TeacherProfilePage() {
   }
 
   async function removeAssignment(a: TeacherAssignment) {
-    if (!window.confirm(`¿Quitar ${a.subject?.name} · ${a.level?.name} a este docente? Se borran también sus horarios de tutoría.`)) return;
+    if (!window.confirm(`¿Quitar ${a.subject?.name} · ${a.level?.name} a este docente? Se borran también sus horarios y TODAS sus tutorías (con alumnos inscritos, asistencia e informes). No se puede deshacer.`)) return;
     setFormError(null);
     try {
       await api.delete(`/teachers/assignments/${a.id}`);

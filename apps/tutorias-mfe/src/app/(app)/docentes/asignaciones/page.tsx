@@ -136,7 +136,7 @@ export default function TeacherAssignmentsOverviewPage() {
 
   function remove(a: TeacherAssignment) {
     const who = a.teacher ? fullName(a.teacher) : 'este docente';
-    if (!window.confirm(`¿Quitar ${a.subject?.name} · ${a.level?.name} a ${who}? Se borran también sus horarios de tutoría.`)) return;
+    if (!window.confirm(`¿Quitar ${a.subject?.name} · ${a.level?.name} a ${who}? Se borran también sus horarios y TODAS sus tutorías (con alumnos inscritos, asistencia e informes). No se puede deshacer.`)) return;
     run(() => api.delete(`/teachers/assignments/${a.id}`), 'No se pudo quitar la asignación', 'Asignación eliminada.');
   }
 
