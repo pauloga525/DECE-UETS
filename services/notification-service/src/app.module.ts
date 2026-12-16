@@ -13,6 +13,7 @@ import { IdentityDeceDirectory, IdentitySessionClient } from './infrastructure/i
 import { SmtpEmailSender } from './infrastructure/mail/smtp-email.sender';
 import { PrismaNotificationStore, PrismaService } from './infrastructure/persistence/prisma-notification.store';
 import {
+  EmailLogsController,
   InternalEventsController,
   NotificationsController,
   UserSessionGuard,
@@ -20,7 +21,7 @@ import {
 
 /** Raíz de composición: conecta el caso de uso con sus adaptadores (SMTP, identity, Prisma). */
 @Module({
-  controllers: [InternalEventsController, NotificationsController],
+  controllers: [InternalEventsController, NotificationsController, EmailLogsController],
   providers: [
     { provide: APP_CONFIG, useFactory: () => loadConfig() },
     PrismaService,

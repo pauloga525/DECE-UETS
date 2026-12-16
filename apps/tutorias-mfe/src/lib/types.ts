@@ -271,3 +271,29 @@ export interface AuditLogEntry {
   createdAt: string;
   user: { id: string; email: string; role: UserRole };
 }
+
+export type EmailLogStatus = 'SENT' | 'LOGGED' | 'REDIRECTED' | 'FAILED';
+
+export interface EmailLogEntry {
+  id: string;
+  eventId: string;
+  eventType: string;
+  audience: 'teacher' | 'guardian' | 'dece' | string;
+  to: string;
+  subject: string;
+  status: EmailLogStatus;
+  error: string | null;
+  createdAt: string;
+}
+
+export interface PendingDomainEvent {
+  id: string;
+  type: string;
+  createdAt: string;
+  attempts: number;
+  nextAttemptAt: string;
+  lastError: string | null;
+  subject: string | null;
+  date: string | null;
+  teacher: string | null;
+}

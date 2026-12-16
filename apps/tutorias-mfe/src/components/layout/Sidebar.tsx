@@ -72,7 +72,10 @@ const NAV: NavGroup[] = [
   {
     // Los usuarios y roles se administran en el portal DECE (identity-service).
     label: 'Administración',
-    items: [{ label: 'Auditoría del módulo', href: '/administracion/auditoria', roles: ['ADMIN'] }],
+    items: [
+      { label: 'Auditoría del módulo', href: '/administracion/auditoria', roles: ['ADMIN'] },
+      { label: 'Correos enviados', href: '/administracion/correos', roles: ['ADMIN'] },
+    ],
   },
 ];
 

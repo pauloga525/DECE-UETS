@@ -76,6 +76,51 @@ export class NotificationsController {
   }
 }
 
+const EMAIL_STATUSES = ['SENT', 'LOGGED', 'REDIRECTED', 'FAILED'];
+
+/** Bitácora de correos (Admin): qué salió, qué falló y por qué. Solo lectura. */
+@ApiTags('email-logs')
+@ApiBearerAuth()
+@UseGuards(UserSessionGuard)
+@Controller('email-logs')
+export class EmailLogsController {
+  constructor(private prisma: PrismaService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Correos enviados o fallidos, paginado, con totales por estado (Admin)' })
+  async list(
+    @CurrentUser() user: SessionUser,
+    @Query('status') status?: string,
+    @Query('q') q?: string,
+    @Query('skip') skip?: string,
+    @Query('take') take?: string,
+  ) {
+    if (user.role !== 'ADMIN') throw new ForbiddenException('Solo el administrador puede ver la bitácora de correos');
+    const search = q?.trim();
+    const where = {
+      ...(status && EMAIL_STATUSES.includes(status) && { status }),
+      ...(search && {
+        OR: [
+          { to: { contains: search, mode: 'insensitive' as const } },
+          { subject: { contains: search, mode: 'insensitive' as const } },
+        ],
+      }),
+    };
+    const [items, total, byStatus] = await Promise.all([
+      this.prisma.emailLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: Math.max(Number(skip) || 0, 0),
+        take: Math.min(Number(take) || 20, 100),
+      }),
+      this.prisma.emailLog.count({ where }),
+      this.prisma.emailLog.groupBy({ by: ['status'], _count: { _all: true } }),
+    ]);
+    const counts = Object.fromEntries(byStatus.map((g) => [g.status, g._count._all]));
+    return { items, total, counts };
+  }
+}
+
 // ── Entrada de eventos de otros microservicios ──────────────────────────────────────────
 /**
  * Solo servicio-a-servicio (secreto compartido); el gateway bloquea /internal/** hacia afuera.
