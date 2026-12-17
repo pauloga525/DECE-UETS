@@ -40,12 +40,14 @@ export interface FailedEmailLog {
   attempts: number;
 }
 
-/** Bitácora de correos, para reenviar los fallidos. */
+/** Bitácora de correos, para reenviar los no entregados. */
 export interface EmailLogStore {
   findById(id: string): Promise<FailedEmailLog | null>;
-  /** Fallidos más antiguos primero; excluye los ya intentados en este lote. */
-  findFailed(limit: number, excludeIds: string[]): Promise<FailedEmailLog[]>;
-  countFailed(): Promise<number>;
+  /** Más antiguos primero, con esos estados; excluye los ya intentados en este lote. */
+  findByStatus(statuses: string[], limit: number, excludeIds: string[]): Promise<FailedEmailLog[]>;
+  /** Los del mismo evento (misma tutoría y mismo aviso) con esos estados. */
+  findByEvent(eventId: string, statuses: string[]): Promise<FailedEmailLog[]>;
+  countByStatus(statuses: string[]): Promise<number>;
   recordAttempt(id: string, attempts: number, result: { status: EmailDeliveryStatus | 'FAILED'; error?: string | null }): Promise<void>;
 }
 

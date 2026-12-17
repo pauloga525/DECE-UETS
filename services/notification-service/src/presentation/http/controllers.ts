@@ -21,7 +21,7 @@ import {
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { timingSafeEqual } from 'crypto';
 import { HandleTutoringEvent } from '../../application/handle-tutoring-event';
-import { ResendFailedEmails } from '../../application/resend-failed-emails';
+import { ResendFailedEmails, UNDELIVERED_STATUSES } from '../../application/resend-failed-emails';
 import { TutoringEvent } from '../../domain/tutoring-event';
 import { APP_CONFIG, AppConfig } from '../../infrastructure/config/app-config';
 import { IdentitySessionClient, SessionUser } from '../../infrastructure/identity/identity-client';
@@ -90,10 +90,25 @@ export class EmailLogsController {
   constructor(
     private prisma: PrismaService,
     private resend: ResendFailedEmails,
+    @Inject(APP_CONFIG) private config: AppConfig,
   ) {}
 
   private assertAdmin(user: SessionUser) {
     if (user.role !== 'ADMIN') throw new ForbiddenException('Solo el administrador puede ver la bitácora de correos');
+  }
+
+  /**
+   * En producción solo se reenvía con MAIL_MODE=send: en "redirect" o "log" el reenvío volvería
+   * a ir a la casilla de prueba (o a un archivo) y nunca llegaría a la persona real.
+   */
+  private assertRealSending() {
+    const mode = this.config.mail.mode;
+    if (this.config.isProduction && mode !== 'send') {
+      throw new ConflictException(
+        `El servicio de correo está en modo "${mode}": los correos no llegan a las personas reales. ` +
+          'Pon MAIL_MODE=send en el .env del servidor y reinicia notification-service antes de reenviar.',
+      );
+    }
   }
 
   @Get()
@@ -134,27 +149,38 @@ export class EmailLogsController {
   @ApiOperation({ summary: 'Avance del reenvío masivo de correos fallidos (Admin)' })
   resendStatus(@CurrentUser() user: SessionUser) {
     this.assertAdmin(user);
-    return this.resend.status();
+    return { ...this.resend.status(), mailMode: this.config.mail.mode };
   }
 
   @Post('resend-failed')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Reenviar en segundo plano los correos fallidos: un bloque (limit) o todos (Admin)' })
-  async resendFailed(@CurrentUser() user: SessionUser, @Body() body: { limit?: number | null }) {
+  @ApiOperation({
+    summary:
+      'Reenviar en segundo plano a las personas reales: scope "failed" (fallidos) o "undelivered" (fallidos, redirigidos y simulados); un bloque (limit) o todos (Admin)',
+  })
+  async resendFailed(
+    @CurrentUser() user: SessionUser,
+    @Body() body: { limit?: number | null; scope?: 'failed' | 'undelivered' },
+  ) {
     this.assertAdmin(user);
-    const limit = body?.limit == null ? null : Math.min(Math.max(Math.floor(Number(body.limit)) || 0, 1), 1000);
-    const started = await this.resend.startBatch(limit);
+    this.assertRealSending();
+    const limit = body?.limit == null ? null : Math.min(Math.max(Math.floor(Number(body.limit)) || 0, 1), 5000);
+    const statuses = body?.scope === 'undelivered' ? UNDELIVERED_STATUSES : (['FAILED'] as const);
+    const started = await this.resend.startBatch(limit, statuses);
     if (!started) throw new ConflictException('Ya hay un reenvío en curso. Espera a que termine.');
-    return this.resend.status();
+    return { ...this.resend.status(), mailMode: this.config.mail.mode };
   }
 
   @Post(':id/resend')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Reenviar un correo fallido de la bitácora (Admin)' })
+  @ApiOperation({
+    summary: 'Reenviar los correos no entregados del aviso de esa fila: docente, representantes y DECE (Admin)',
+  })
   async resendOne(@CurrentUser() user: SessionUser, @Param('id') id: string) {
     this.assertAdmin(user);
+    this.assertRealSending();
     if (this.resend.status().running) throw new ConflictException('Hay un reenvío masivo en curso. Espera a que termine.');
-    const result = await this.resend.one(id);
+    const result = await this.resend.forEventOf(id);
     if (!result) throw new NotFoundException('Correo no encontrado en la bitácora');
     return result;
   }

@@ -107,16 +107,30 @@ export default function EmailLogsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.running, job?.startedAt]);
 
+  // Reenvía todos los correos fallidos de esa tutoría: docente y representantes (pedido 2026-12-17).
   async function resendOne(e: EmailLogEntry) {
     setNotice(null);
     setResending(e.id);
     try {
-      const r = await notificationsApi.post<{ status: EmailLogStatus; error?: string }>(`/email-logs/${e.id}/resend`);
-      setNotice(
-        r.status === 'FAILED'
-          ? { tone: 'error', text: `No se pudo reenviar a ${e.to}: ${r.error ?? 'error desconocido'}` }
-          : { tone: 'ok', text: `Correo reenviado a ${e.to}.` },
-      );
+      const r = await notificationsApi.post<{
+        total: number;
+        sent: number;
+        failed: number;
+        skipped: number;
+        results: { status: EmailLogStatus; error?: string; to?: string; audience?: string }[];
+      }>(`/email-logs/${e.id}/resend`);
+      const who = (x: { to?: string; audience?: string }) => `${x.to} (${AUDIENCE_LABEL[x.audience ?? ''] ?? x.audience})`;
+      const ok = r.results.filter((x) => x.status !== 'FAILED');
+      const bad = r.results.filter((x) => x.status === 'FAILED');
+      const parts = [
+        ok.length ? `Reenviado a ${ok.map(who).join(', ')}.` : '',
+        bad.length ? `No se pudo reenviar a ${bad.map(who).join(', ')}: ${bad[0].error ?? 'error desconocido'}` : '',
+        r.skipped ? `${r.skipped} correo(s) de esta tutoría no se intentaron.` : '',
+      ].filter(Boolean);
+      setNotice({
+        tone: bad.length || r.skipped ? 'error' : 'ok',
+        text: r.total === 0 ? 'Este aviso ya no tiene correos por reenviar.' : parts.join(' '),
+      });
       load();
     } catch (err) {
       setNotice({ tone: 'error', text: err instanceof ApiError ? err.message : 'No se pudo reenviar el correo' });
@@ -125,13 +139,21 @@ export default function EmailLogsPage() {
     }
   }
 
+  // Reenvía a las personas reales todo lo que no les llegó: fallidos, redirigidos a la casilla
+  // de prueba y simulados (pedido 2026-12-17).
   async function resendBatch(limit: number | null) {
-    const failed = counts.FAILED ?? 0;
-    const n = limit === null ? failed : Math.min(limit, failed);
-    if (!window.confirm(`¿Reenviar ${n} correo(s) fallido(s)? Se envían de los más antiguos a los más nuevos.`)) return;
+    const n = limit === null ? undeliveredCount : Math.min(limit, undeliveredCount);
+    if (
+      !window.confirm(
+        `¿Reenviar ${n} correo(s) no entregado(s) a sus destinatarios reales (docentes, representantes y DECE)?\n\n` +
+          'Se envían de los más antiguos a los más nuevos. Incluye avisos de tutorías ya pasadas o canceladas. ' +
+          'Gmail permite unos 2.000 correos por día: si se llega al límite, el reenvío se detiene y se continúa mañana.',
+      )
+    )
+      return;
     setNotice(null);
     try {
-      const st = await notificationsApi.post<EmailResendJob>('/email-logs/resend-failed', { limit });
+      const st = await notificationsApi.post<EmailResendJob>('/email-logs/resend-failed', { limit, scope: 'undelivered' });
       wasRunning.current = true;
       setJob(st);
     } catch (err) {
@@ -139,8 +161,9 @@ export default function EmailLogsPage() {
     }
   }
 
-  const failedCount = counts.FAILED ?? 0;
+  const undeliveredCount = (counts.FAILED ?? 0) + (counts.REDIRECTED ?? 0) + (counts.LOGGED ?? 0);
   const running = !!job?.running;
+  const notRealMode = !!job?.mailMode && job.mailMode !== 'send';
 
   return (
     <div>
@@ -221,20 +244,32 @@ export default function EmailLogsPage() {
 
       <h2 className="mb-3 text-lg">Bitácora de correos</h2>
 
-      {(failedCount > 0 || running || job?.finishedAt) && (
+      {notRealMode && (
+        <div className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-status-danger">
+          El servicio de correo está en modo <strong>{job?.mailMode}</strong>: los correos no llegan a las personas reales
+          ({job?.mailMode === 'redirect' ? 'van a la casilla de prueba' : 'solo se guardan como archivo'}). Pon{' '}
+          <code>MAIL_MODE=send</code> en el .env del servidor y reinicia notification-service.
+        </div>
+      )}
+
+      {(undeliveredCount > 0 || running || job?.finishedAt) && (
         <Card className="mb-4 p-4">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm">
-              {running ? 'Reenviando correos fallidos…' : `${failedCount} correo(s) fallido(s) por reenviar.`}
+              {running
+                ? 'Reenviando a los destinatarios reales…'
+                : `${undeliveredCount} correo(s) no entregado(s) (fallidos, redirigidos o simulados).`}
             </span>
-            {!running && failedCount > 0 && (
+            {!running && undeliveredCount > 0 && (
               <>
-                {failedCount > BLOCK_SIZE && (
-                  <Button variant="secondary" onClick={() => resendBatch(BLOCK_SIZE)}>
-                    Reenviar {BLOCK_SIZE} fallidos
+                {undeliveredCount > BLOCK_SIZE && (
+                  <Button variant="secondary" disabled={notRealMode} onClick={() => resendBatch(BLOCK_SIZE)}>
+                    Reenviar {BLOCK_SIZE}
                   </Button>
                 )}
-                <Button onClick={() => resendBatch(null)}>Reenviar todos los fallidos ({failedCount})</Button>
+                <Button disabled={notRealMode} onClick={() => resendBatch(null)}>
+                  Reenviar todos los no entregados ({undeliveredCount})
+                </Button>
               </>
             )}
           </div>
@@ -331,12 +366,13 @@ export default function EmailLogsPage() {
                         )}
                       </td>
                       <td className="px-4 py-2 text-right">
-                        {e.status === 'FAILED' && (
+                        {e.status !== 'SENT' && (
                           <Button
                             variant="secondary"
                             className="px-3 py-1 text-xs"
-                            disabled={running || resending !== null}
+                            disabled={running || notRealMode || resending !== null}
                             onClick={() => resendOne(e)}
+                            title="Reenvía a las personas reales los correos no entregados de este aviso: docente, representantes y DECE"
                           >
                             {resending === e.id ? 'Reenviando…' : 'Reenviar'}
                           </Button>

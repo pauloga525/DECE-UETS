@@ -48,17 +48,25 @@ export class PrismaEmailLogStore implements EmailLogStore {
     return this.prisma.emailLog.findUnique({ where: { id }, select: FAILED_SELECT });
   }
 
-  findFailed(limit: number, excludeIds: string[]) {
+  findByStatus(statuses: string[], limit: number, excludeIds: string[]) {
     return this.prisma.emailLog.findMany({
-      where: { status: 'FAILED', ...(excludeIds.length && { id: { notIn: excludeIds } }) },
+      where: { status: { in: statuses }, ...(excludeIds.length && { id: { notIn: excludeIds } }) },
       orderBy: { createdAt: 'asc' },
       take: limit,
       select: FAILED_SELECT,
     });
   }
 
-  countFailed() {
-    return this.prisma.emailLog.count({ where: { status: 'FAILED' } });
+  findByEvent(eventId: string, statuses: string[]) {
+    return this.prisma.emailLog.findMany({
+      where: { eventId, status: { in: statuses } },
+      orderBy: { createdAt: 'asc' },
+      select: FAILED_SELECT,
+    });
+  }
+
+  countByStatus(statuses: string[]) {
+    return this.prisma.emailLog.count({ where: { status: { in: statuses } } });
   }
 
   async recordAttempt(id: string, attempts: number, result: { status: EmailDeliveryStatus | 'FAILED'; error?: string | null }) {

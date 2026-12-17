@@ -290,6 +290,9 @@ export interface EmailLogEntry {
 
 export interface EmailResendJob {
   running: boolean;
+  /** Modo del servicio de correo: solo "send" llega a las personas reales. */
+  mailMode?: 'send' | 'log' | 'redirect';
+  statuses?: EmailLogStatus[];
   total: number;
   done: number;
   sent: number;
