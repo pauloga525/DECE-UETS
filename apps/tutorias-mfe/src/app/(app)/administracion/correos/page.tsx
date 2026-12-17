@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { api, notificationsApi } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError, notificationsApi } from '@/lib/api';
 import { useRequireAuth } from '@/lib/auth';
-import type { EmailLogEntry, EmailLogStatus, PendingDomainEvent } from '@/lib/types';
+import type { EmailLogEntry, EmailLogStatus, EmailResendJob, PendingDomainEvent } from '@/lib/types';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -12,6 +12,7 @@ import { EmptyState, ErrorState, Spinner } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 
 const PAGE_SIZE = 20;
+const BLOCK_SIZE = 200;
 
 const STATUS_LABEL: Record<EmailLogStatus, string> = {
   FAILED: 'Falló',
@@ -50,6 +51,10 @@ export default function EmailLogsPage() {
   const [error, setError] = useState(false);
   const [pending, setPending] = useState<PendingDomainEvent[] | null>(null);
   const [pendingError, setPendingError] = useState(false);
+  const [job, setJob] = useState<EmailResendJob | null>(null);
+  const [resending, setResending] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const wasRunning = useRef(false);
 
   function load() {
     setError(false);
@@ -78,6 +83,64 @@ export default function EmailLogsPage() {
 
   useEffect(load, [skip, status, q]);
   useEffect(loadPending, []);
+
+  // Avance del reenvío masivo: se consulta cada 2 s mientras corre; al terminar se recarga la lista.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let alive = true;
+    const poll = () =>
+      notificationsApi
+        .get<EmailResendJob>('/email-logs/resend-status')
+        .then((st) => {
+          if (!alive) return;
+          setJob(st);
+          if (wasRunning.current && !st.running) load();
+          wasRunning.current = st.running;
+          if (st.running) timer = setTimeout(poll, 2000);
+        })
+        .catch(() => undefined);
+    if (job === null || job.running) poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.running, job?.startedAt]);
+
+  async function resendOne(e: EmailLogEntry) {
+    setNotice(null);
+    setResending(e.id);
+    try {
+      const r = await notificationsApi.post<{ status: EmailLogStatus; error?: string }>(`/email-logs/${e.id}/resend`);
+      setNotice(
+        r.status === 'FAILED'
+          ? { tone: 'error', text: `No se pudo reenviar a ${e.to}: ${r.error ?? 'error desconocido'}` }
+          : { tone: 'ok', text: `Correo reenviado a ${e.to}.` },
+      );
+      load();
+    } catch (err) {
+      setNotice({ tone: 'error', text: err instanceof ApiError ? err.message : 'No se pudo reenviar el correo' });
+    } finally {
+      setResending(null);
+    }
+  }
+
+  async function resendBatch(limit: number | null) {
+    const failed = counts.FAILED ?? 0;
+    const n = limit === null ? failed : Math.min(limit, failed);
+    if (!window.confirm(`¿Reenviar ${n} correo(s) fallido(s)? Se envían de los más antiguos a los más nuevos.`)) return;
+    setNotice(null);
+    try {
+      const st = await notificationsApi.post<EmailResendJob>('/email-logs/resend-failed', { limit });
+      wasRunning.current = true;
+      setJob(st);
+    } catch (err) {
+      setNotice({ tone: 'error', text: err instanceof ApiError ? err.message : 'No se pudo iniciar el reenvío' });
+    }
+  }
+
+  const failedCount = counts.FAILED ?? 0;
+  const running = !!job?.running;
 
   return (
     <div>
@@ -157,6 +220,48 @@ export default function EmailLogsPage() {
       </div>
 
       <h2 className="mb-3 text-lg">Bitácora de correos</h2>
+
+      {(failedCount > 0 || running || job?.finishedAt) && (
+        <Card className="mb-4 p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm">
+              {running ? 'Reenviando correos fallidos…' : `${failedCount} correo(s) fallido(s) por reenviar.`}
+            </span>
+            {!running && failedCount > 0 && (
+              <>
+                {failedCount > BLOCK_SIZE && (
+                  <Button variant="secondary" onClick={() => resendBatch(BLOCK_SIZE)}>
+                    Reenviar {BLOCK_SIZE} fallidos
+                  </Button>
+                )}
+                <Button onClick={() => resendBatch(null)}>Reenviar todos los fallidos ({failedCount})</Button>
+              </>
+            )}
+          </div>
+          {job && (job.running || job.finishedAt) && job.total > 0 && (
+            <div className="mt-3">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-line">
+                <div className="h-full bg-accent transition-all" style={{ width: `${Math.round((job.done / job.total) * 100)}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-ink-soft">
+                {job.done} de {job.total} · enviados {job.sent} · fallidos {job.failed}
+                {!job.running && job.finishedAt && ` · terminó ${fmt(job.finishedAt)}`}
+              </p>
+            </div>
+          )}
+          {job?.stoppedReason && <p className="mt-2 text-sm text-status-danger">{job.stoppedReason}</p>}
+        </Card>
+      )}
+
+      {notice && (
+        <div
+          className={`mb-4 rounded-md px-3 py-2 text-sm ${
+            notice.tone === 'ok' ? 'bg-accent-tint text-accent-ink' : 'bg-red-50 text-status-danger'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Select
           label="Estado"
@@ -199,6 +304,7 @@ export default function EmailLogsPage() {
                     <th className="px-4 py-2 text-left">Para</th>
                     <th className="px-4 py-2 text-left">Asunto</th>
                     <th className="px-4 py-2 text-left">Motivo del fallo</th>
+                    <th className="px-4 py-2" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -216,7 +322,26 @@ export default function EmailLogsPage() {
                         {e.subject}
                         <div className="text-xs text-ink-soft">{EVENT_LABEL[e.eventType] ?? e.eventType}</div>
                       </td>
-                      <td className="max-w-xs px-4 py-2 text-xs text-status-danger">{e.error ?? '—'}</td>
+                      <td className="max-w-xs px-4 py-2 text-xs text-status-danger">
+                        {e.error ?? '—'}
+                        {e.attempts > 1 && (
+                          <div className="mt-1 text-ink-soft">
+                            {e.attempts} intentos{e.lastAttemptAt ? ` · último ${fmt(e.lastAttemptAt)}` : ''}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        {e.status === 'FAILED' && (
+                          <Button
+                            variant="secondary"
+                            className="px-3 py-1 text-xs"
+                            disabled={running || resending !== null}
+                            onClick={() => resendOne(e)}
+                          >
+                            {resending === e.id ? 'Reenviando…' : 'Reenviar'}
+                          </Button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

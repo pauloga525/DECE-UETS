@@ -1,6 +1,7 @@
 import {
   Body,
   CanActivate,
+  ConflictException,
   Controller,
   ExecutionContext,
   ForbiddenException,
@@ -9,6 +10,7 @@ import {
   HttpCode,
   Inject,
   Injectable,
+  NotFoundException,
   Param,
   Post,
   Query,
@@ -19,6 +21,7 @@ import {
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { timingSafeEqual } from 'crypto';
 import { HandleTutoringEvent } from '../../application/handle-tutoring-event';
+import { ResendFailedEmails } from '../../application/resend-failed-emails';
 import { TutoringEvent } from '../../domain/tutoring-event';
 import { APP_CONFIG, AppConfig } from '../../infrastructure/config/app-config';
 import { IdentitySessionClient, SessionUser } from '../../infrastructure/identity/identity-client';
@@ -84,7 +87,14 @@ const EMAIL_STATUSES = ['SENT', 'LOGGED', 'REDIRECTED', 'FAILED'];
 @UseGuards(UserSessionGuard)
 @Controller('email-logs')
 export class EmailLogsController {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private resend: ResendFailedEmails,
+  ) {}
+
+  private assertAdmin(user: SessionUser) {
+    if (user.role !== 'ADMIN') throw new ForbiddenException('Solo el administrador puede ver la bitácora de correos');
+  }
 
   @Get()
   @ApiOperation({ summary: 'Correos enviados o fallidos, paginado, con totales por estado (Admin)' })
@@ -95,7 +105,7 @@ export class EmailLogsController {
     @Query('skip') skip?: string,
     @Query('take') take?: string,
   ) {
-    if (user.role !== 'ADMIN') throw new ForbiddenException('Solo el administrador puede ver la bitácora de correos');
+    this.assertAdmin(user);
     const search = q?.trim();
     const where = {
       ...(status && EMAIL_STATUSES.includes(status) && { status }),
@@ -118,6 +128,35 @@ export class EmailLogsController {
     ]);
     const counts = Object.fromEntries(byStatus.map((g) => [g.status, g._count._all]));
     return { items, total, counts };
+  }
+
+  @Get('resend-status')
+  @ApiOperation({ summary: 'Avance del reenvío masivo de correos fallidos (Admin)' })
+  resendStatus(@CurrentUser() user: SessionUser) {
+    this.assertAdmin(user);
+    return this.resend.status();
+  }
+
+  @Post('resend-failed')
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Reenviar en segundo plano los correos fallidos: un bloque (limit) o todos (Admin)' })
+  async resendFailed(@CurrentUser() user: SessionUser, @Body() body: { limit?: number | null }) {
+    this.assertAdmin(user);
+    const limit = body?.limit == null ? null : Math.min(Math.max(Math.floor(Number(body.limit)) || 0, 1), 1000);
+    const started = await this.resend.startBatch(limit);
+    if (!started) throw new ConflictException('Ya hay un reenvío en curso. Espera a que termine.');
+    return this.resend.status();
+  }
+
+  @Post(':id/resend')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Reenviar un correo fallido de la bitácora (Admin)' })
+  async resendOne(@CurrentUser() user: SessionUser, @Param('id') id: string) {
+    this.assertAdmin(user);
+    if (this.resend.status().running) throw new ConflictException('Hay un reenvío masivo en curso. Espera a que termine.');
+    const result = await this.resend.one(id);
+    if (!result) throw new NotFoundException('Correo no encontrado en la bitácora');
+    return result;
   }
 }
 

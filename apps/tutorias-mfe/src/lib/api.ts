@@ -87,5 +87,6 @@ export async function downloadFile(path: string, filename: string) {
 /** notification-service (campana), vía gateway. */
 export const notificationsApi = {
   get: <T>(path: string) => request<T>(path, {}, '/api/notificaciones'),
-  post: <T>(path: string) => request<T>(path, { method: 'POST' }, '/api/notificaciones'),
+  post: <T>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }, '/api/notificaciones'),
 };

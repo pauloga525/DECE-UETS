@@ -3,15 +3,20 @@ import { HandleTutoringEvent } from './application/handle-tutoring-event';
 import {
   DECE_DIRECTORY,
   DeceDirectory,
+  EMAIL_LOG_STORE,
   EMAIL_SENDER,
+  EmailLogStore,
   EmailSender,
   NOTIFICATION_STORE,
   NotificationStore,
+  TUTORING_EVENT_SOURCE,
+  TutoringEventSource,
 } from './application/ports';
+import { ResendFailedEmails } from './application/resend-failed-emails';
 import { APP_CONFIG, AppConfig, loadConfig } from './infrastructure/config/app-config';
-import { IdentityDeceDirectory, IdentitySessionClient } from './infrastructure/identity/identity-client';
+import { HttpTutoringEventSource, IdentityDeceDirectory, IdentitySessionClient } from './infrastructure/identity/identity-client';
 import { SmtpEmailSender } from './infrastructure/mail/smtp-email.sender';
-import { PrismaNotificationStore, PrismaService } from './infrastructure/persistence/prisma-notification.store';
+import { PrismaEmailLogStore, PrismaNotificationStore, PrismaService } from './infrastructure/persistence/prisma-notification.store';
 import {
   EmailLogsController,
   InternalEventsController,
@@ -43,6 +48,22 @@ import {
       inject: [EMAIL_SENDER, DECE_DIRECTORY, NOTIFICATION_STORE, APP_CONFIG],
       useFactory: (s: EmailSender, d: DeceDirectory, st: NotificationStore, c: AppConfig) =>
         new HandleTutoringEvent(s, d, st, {
+          portalUrl: c.portalUrl,
+          organizerEmail: 'noreply@uets.edu.ec',
+          organizerName: 'Sistema DECE UETS',
+        }),
+    },
+    { provide: EMAIL_LOG_STORE, inject: [PrismaService], useFactory: (p: PrismaService) => new PrismaEmailLogStore(p) },
+    {
+      provide: TUTORING_EVENT_SOURCE,
+      inject: [APP_CONFIG],
+      useFactory: (c: AppConfig) => new HttpTutoringEventSource(c.tutoringServiceUrl, c.internalServiceToken),
+    },
+    {
+      provide: ResendFailedEmails,
+      inject: [EMAIL_LOG_STORE, TUTORING_EVENT_SOURCE, EMAIL_SENDER, DECE_DIRECTORY, APP_CONFIG],
+      useFactory: (l: EmailLogStore, ev: TutoringEventSource, s: EmailSender, d: DeceDirectory, c: AppConfig) =>
+        new ResendFailedEmails(l, ev, s, d, {
           portalUrl: c.portalUrl,
           organizerEmail: 'noreply@uets.edu.ec',
           organizerName: 'Sistema DECE UETS',

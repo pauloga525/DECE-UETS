@@ -84,6 +84,7 @@ services:
       # Su propio schema ("notifications"). Aplica sus migraciones al arrancar.
       DATABASE_URL: ${NOTIFICATION_DATABASE_URL:?Definí NOTIFICATION_DATABASE_URL en .env}
       IDENTITY_SERVICE_URL: http://identity-service:4001
+      TUTORING_SERVICE_URL: http://tutoring-service:4002
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Definí INTERNAL_SERVICE_TOKEN en .env}
       PORTAL_URL: ${PUBLIC_URL:-http://localhost:3001}
       MAIL_MODE: ${MAIL_MODE:-send}

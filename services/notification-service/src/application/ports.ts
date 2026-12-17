@@ -1,5 +1,5 @@
 import { InAppNotification, OutgoingEmail } from '../domain/notification-plan';
-import { DeceMember } from '../domain/tutoring-event';
+import { DeceMember, TutoringEvent } from '../domain/tutoring-event';
 
 /** Puertos de la capa de aplicación — implementados en infrastructure/. */
 
@@ -30,6 +30,32 @@ export interface NotificationStore {
   }): Promise<void>;
 }
 
+export interface FailedEmailLog {
+  id: string;
+  eventId: string;
+  audience: string;
+  to: string;
+  subject: string;
+  status: string;
+  attempts: number;
+}
+
+/** Bitácora de correos, para reenviar los fallidos. */
+export interface EmailLogStore {
+  findById(id: string): Promise<FailedEmailLog | null>;
+  /** Fallidos más antiguos primero; excluye los ya intentados en este lote. */
+  findFailed(limit: number, excludeIds: string[]): Promise<FailedEmailLog[]>;
+  countFailed(): Promise<number>;
+  recordAttempt(id: string, attempts: number, result: { status: EmailDeliveryStatus | 'FAILED'; error?: string | null }): Promise<void>;
+}
+
+/** Evento de tutorías ya publicado, pedido de nuevo al tutoring-service (fuente de verdad). */
+export interface TutoringEventSource {
+  find(eventId: string): Promise<TutoringEvent | null>;
+}
+
 export const EMAIL_SENDER = Symbol('EMAIL_SENDER');
 export const DECE_DIRECTORY = Symbol('DECE_DIRECTORY');
 export const NOTIFICATION_STORE = Symbol('NOTIFICATION_STORE');
+export const EMAIL_LOG_STORE = Symbol('EMAIL_LOG_STORE');
+export const TUTORING_EVENT_SOURCE = Symbol('TUTORING_EVENT_SOURCE');

@@ -4,6 +4,8 @@ export interface AppConfig {
   port: number;
   isProduction: boolean;
   identityServiceUrl: string;
+  /** Para reenviar correos fallidos: el evento original se pide al tutoring-service. */
+  tutoringServiceUrl: string;
   internalServiceToken: string | null;
   portalUrl: string;
   mail: {
@@ -53,6 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: Number(env.PORT ?? 4003),
     isProduction,
     identityServiceUrl: (env.IDENTITY_SERVICE_URL ?? 'http://localhost:4001').replace(/\/$/, ''),
+    tutoringServiceUrl: (env.TUTORING_SERVICE_URL ?? 'http://localhost:4002').replace(/\/$/, ''),
     internalServiceToken: env.INTERNAL_SERVICE_TOKEN?.trim() || null,
     portalUrl: env.PORTAL_URL ?? 'http://localhost:3100',
     mail: {

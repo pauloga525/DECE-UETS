@@ -283,7 +283,20 @@ export interface EmailLogEntry {
   subject: string;
   status: EmailLogStatus;
   error: string | null;
+  attempts: number;
+  lastAttemptAt: string | null;
   createdAt: string;
+}
+
+export interface EmailResendJob {
+  running: boolean;
+  total: number;
+  done: number;
+  sent: number;
+  failed: number;
+  stoppedReason: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
 }
 
 export interface PendingDomainEvent {

@@ -1,5 +1,5 @@
-import { DeceDirectory } from '../../application/ports';
-import { DeceMember } from '../../domain/tutoring-event';
+import { DeceDirectory, TutoringEventSource } from '../../application/ports';
+import { DeceMember, TutoringEvent } from '../../domain/tutoring-event';
 
 const CACHE_MS = 5 * 60_000;
 
@@ -50,5 +50,23 @@ export class IdentitySessionClient {
     if (this.cache.size > 1000) this.cache.clear();
     this.cache.set(token, { user, exp: Date.now() + 30_000 });
     return user;
+  }
+}
+
+/** Pide al tutoring-service un evento ya publicado (endpoint interno, secreto compartido). */
+export class HttpTutoringEventSource implements TutoringEventSource {
+  constructor(
+    private baseUrl: string,
+    private token: string | null,
+  ) {}
+
+  async find(eventId: string): Promise<TutoringEvent | null> {
+    const res = await fetch(`${this.baseUrl}/api/internal/events/${encodeURIComponent(eventId)}`, {
+      headers: { 'x-internal-token': this.token ?? '' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`tutoring-service respondió ${res.status} al pedir el evento ${eventId}`);
+    return (await res.json()) as TutoringEvent;
   }
 }

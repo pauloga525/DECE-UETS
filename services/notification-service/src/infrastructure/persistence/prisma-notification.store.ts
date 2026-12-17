@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { NotificationStore } from '../../application/ports';
+import { EmailDeliveryStatus, EmailLogStore, NotificationStore } from '../../application/ports';
 import { InAppNotification } from '../../domain/notification-plan';
 
 @Injectable()
@@ -36,5 +36,35 @@ export class PrismaNotificationStore implements NotificationStore {
 
   async logEmail(entry: Parameters<NotificationStore['logEmail']>[0]) {
     await this.prisma.emailLog.create({ data: entry });
+  }
+}
+
+const FAILED_SELECT = { id: true, eventId: true, audience: true, to: true, subject: true, status: true, attempts: true };
+
+export class PrismaEmailLogStore implements EmailLogStore {
+  constructor(private prisma: PrismaService) {}
+
+  findById(id: string) {
+    return this.prisma.emailLog.findUnique({ where: { id }, select: FAILED_SELECT });
+  }
+
+  findFailed(limit: number, excludeIds: string[]) {
+    return this.prisma.emailLog.findMany({
+      where: { status: 'FAILED', ...(excludeIds.length && { id: { notIn: excludeIds } }) },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+      select: FAILED_SELECT,
+    });
+  }
+
+  countFailed() {
+    return this.prisma.emailLog.count({ where: { status: 'FAILED' } });
+  }
+
+  async recordAttempt(id: string, attempts: number, result: { status: EmailDeliveryStatus | 'FAILED'; error?: string | null }) {
+    await this.prisma.emailLog.update({
+      where: { id },
+      data: { status: result.status, error: result.error ?? null, attempts, lastAttemptAt: new Date() },
+    });
   }
 }
